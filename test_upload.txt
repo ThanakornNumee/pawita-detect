@@ -1,1 +1,257 @@
-Hello Google Drive! 🚀
+import React, { useState } from "react";
+import {
+  View,
+  Text,
+  Button,
+  Image,
+  Alert,
+  StyleSheet,
+  ScrollView,
+  TextInput,
+} from "react-native";
+import * as ImagePicker from "expo-image-picker";
+
+const API_BASE = process.env.EXPO_PUBLIC_API_BASE as string;
+
+const AiPetTrainerAndPredictor = () => {
+  // --- Upload + Train states ---
+  const [label, setLabel] = useState<"cat" | "dog">("cat");
+  const [name, setName] = useState<string>("");
+  const [images, setImages] = useState<string[]>([]);
+  const [busyUpload, setBusyUpload] = useState(false);
+
+  // --- Prediction states ---
+  const [predictImage, setPredictImage] = useState<string | null>(null);
+  const [result, setResult] = useState<{ prediction: string; confidence: string } | null>(
+    null
+  );
+  const [busyPredict, setBusyPredict] = useState(false);
+
+  // 📥 เลือกรูปเพิ่ม (สำหรับ Upload 20 รูป)
+  const handleAddImage = async () => {
+    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!permission.granted) {
+      Alert.alert("ต้องอนุญาตการเข้าถึงแกลเลอรี");
+      return;
+    }
+    const picked = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      quality: 1,
+    });
+    if (!picked.canceled) {
+      setImages((prev) => [...prev, picked.assets[0].uri]);
+    }
+  };
+
+  // 📤 Upload + Auto Train
+  const handleSubmit = async () => {
+    if (!name.trim()) {
+      Alert.alert("กรุณาใส่ชื่อสัตว์ก่อน");
+      return;
+    }
+    if (images.length !== 20) {
+      Alert.alert("ต้องเลือกรูปจำนวน 20 รูปพอดี");
+      return;
+    }
+
+    setBusyUpload(true);
+    try {
+      const form = new FormData();
+      form.append("name", name);
+
+      images.forEach((uri, idx) => {
+        const ext = uri.split(".").pop() || "jpg";
+        const prefix = label === "cat" ? "c1" : "d1";
+        const numberedName = `${prefix}.${idx + 1}.${ext}`;
+        form.append("images", {
+          uri,
+          name: numberedName,
+          type: `image/${ext}`,
+        } as any);
+      });
+
+      // 📤 Upload
+      const res = await fetch(`${API_BASE}/upload/${label}`, {
+        method: "POST",
+        body: form,
+      });
+      const data = await res.json();
+
+      if (data.ok) {
+        Alert.alert(`✅ อัปโหลดสำเร็จ: ${data.saved?.length || 0} ไฟล์`);
+
+        // 🧠 Auto Train
+        const trainRes = await fetch(`${API_BASE}/train`, { method: "POST" });
+        const trainData = await trainRes.json();
+        if (trainData.ok) {
+          Alert.alert(
+            `🧠 เทรนสำเร็จ! Accuracy: ${(trainData.metrics.accuracy * 100).toFixed(2)}%`
+          );
+        } else {
+          Alert.alert(`❌ เทรนล้มเหลว: ${trainData.error}`);
+        }
+
+        setImages([]);
+        setName("");
+      } else {
+        Alert.alert(`❌ อัปโหลดล้มเหลว: ${data.error || "ไม่ทราบสาเหตุ"}`);
+      }
+    } catch (err) {
+      console.error(err);
+      Alert.alert("❌ เชื่อมต่อ backend ไม่ได้");
+    } finally {
+      setBusyUpload(false);
+    }
+  };
+
+  // 📥 เลือกรูป (สำหรับ Predict)
+  const pickPredictImage = async () => {
+    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!permission.granted) {
+      Alert.alert("ต้องอนุญาตการเข้าถึงแกลเลอรี");
+      return;
+    }
+    const picked = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      quality: 1,
+    });
+    if (!picked.canceled) {
+      setPredictImage(picked.assets[0].uri);
+      setResult(null);
+    }
+  };
+
+  // 🔮 Predict
+  const handlePredict = async () => {
+    if (!predictImage) {
+      Alert.alert("กรุณาเลือกรูปก่อน");
+      return;
+    }
+    setBusyPredict(true);
+    try {
+      const form = new FormData();
+      form.append("image", {
+        uri: predictImage,
+        name: "predict.jpg",
+        type: "image/jpeg",
+      } as any);
+
+      console.log("📡 Predict API URL:", `${API_BASE}/predict`);
+
+      const res = await fetch(`${API_BASE}/predict`, {
+        method: "POST",
+        body: form,
+      });
+      const data = await res.json();
+      console.log("🔮 Prediction result:", data);
+
+      if (data.ok) {
+        setResult({
+          prediction: data.prediction,
+          confidence: (data.confidence * 100).toFixed(2) + "%",
+        });
+      } else {
+        Alert.alert("❌ ทำนายล้มเหลว", data.error || "ไม่ทราบสาเหตุ");
+      }
+    } catch (err) {
+      console.error(err);
+      Alert.alert("❌ เชื่อมต่อ server ไม่ได้");
+    } finally {
+      setBusyPredict(false);
+    }
+  };
+
+  return (
+    <ScrollView style={styles.container}>
+      <Text style={styles.title}>🐶🐱 Upload 20 Images & Auto Train</Text>
+
+      <TextInput
+        style={styles.input}
+        placeholder="ตั้งชื่อสัตว์ เช่น Lucky"
+        value={name}
+        onChangeText={setName}
+      />
+
+      <View style={styles.buttons}>
+        <Button title="เพิ่มรูป" onPress={handleAddImage} />
+        <Text>
+          {images.length}/20 รูป {label === "cat" ? "(แมว)" : "(หมา)"}
+        </Text>
+      </View>
+
+      <Button
+        title={busyUpload ? "Uploading & Training..." : "Upload & Auto Train"}
+        onPress={handleSubmit}
+        disabled={busyUpload || images.length !== 20}
+      />
+
+      {/* ✅ Prediction Section */}
+      <View style={{ marginTop: 30 }}>
+        <Text style={styles.title}>🔮 Predict Animal</Text>
+
+        {predictImage && (
+          <Image source={{ uri: predictImage }} style={styles.preview} />
+        )}
+
+        <View style={styles.buttons}>
+          <Button title="เลือกรูป" onPress={pickPredictImage} />
+          <Button
+            title={busyPredict ? "กำลังทำนาย..." : "Predict"}
+            onPress={handlePredict}
+            disabled={busyPredict}
+          />
+        </View>
+
+        {result && (
+          <View style={styles.resultBox}>
+            <Text style={styles.resultText}>🐾 ชื่อที่ทำนาย: {result.prediction}</Text>
+            <Text style={styles.resultText}>📊 ความมั่นใจ: {result.confidence}</Text>
+          </View>
+        )}
+      </View>
+    </ScrollView>
+  );
+};
+
+export default AiPetTrainerAndPredictor;
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    padding: 20,
+    backgroundColor: "#fff",
+  },
+  title: {
+    fontSize: 22,
+    fontWeight: "bold",
+    marginVertical: 20,
+  },
+  input: {
+    borderWidth: 1,
+    borderColor: "#ccc",
+    padding: 8,
+    marginBottom: 10,
+    borderRadius: 6,
+  },
+  preview: {
+    width: "100%",
+    height: 300,
+    borderRadius: 8,
+    marginBottom: 20,
+  },
+  buttons: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 20,
+  },
+  resultBox: {
+    backgroundColor: "#f4f4f4",
+    padding: 15,
+    borderRadius: 8,
+  },
+  resultText: {
+    fontSize: 16,
+    color: "#000",
+  },
+});

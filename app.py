@@ -76,31 +76,60 @@ def train():
 # ---------------- Predict -------------------
 @app.route("/predict", methods=["POST"])
 def predict():
+    print("📥 [PREDICT] เรียกใช้งาน /predict")
+
+    # ✅ โหลดโมเดล
     model_path = os.path.join(FOLDER_MODELS, MODEL_FILE)
     if not os.path.exists(model_path):
+        print("❌ ไม่พบโมเดล:", model_path)
         return jsonify({"error": "ยังไม่มีโมเดล"}), 400
 
-    with open(model_path, "rb") as f:
-        data = pickle.load(f)
-        model = data["model"]
-        classes = data["classes"]
+    try:
+        with open(model_path, "rb") as f:
+            data = pickle.load(f)
+            model = data["model"]
+            classes = data["classes"]
+        print(f"✅ โหลดโมเดลสำเร็จ มี classes: {classes}")
+    except Exception as e:
+        print("❌ ERROR โหลดโมเดล:", e)
+        return jsonify({"error": f"โหลดโมเดลล้มเหลว: {str(e)}"}), 500
 
+    # ✅ โหลดไฟล์ภาพจาก request
     file = request.files.get("image")
     if not file:
+        print("❌ ไม่พบไฟล์ image ใน request")
         return jsonify({"error": "ไม่พบไฟล์"}), 400
 
-    img = cv2.imdecode(np.frombuffer(file.read(), np.uint8), cv2.IMREAD_GRAYSCALE)
+    print(f"➡️ ได้รับไฟล์: {file.filename}, mimetype={file.mimetype}")
+    file_bytes = file.read()
+    print(f"➡️ ขนาดไฟล์ที่รับมา: {len(file_bytes)} bytes")
+
+    try:
+        img = cv2.imdecode(np.frombuffer(file_bytes, np.uint8), cv2.IMREAD_GRAYSCALE)
+    except Exception as e:
+        print("❌ ERROR imdecode:", e)
+        return jsonify({"error": f"cv2.imdecode error: {str(e)}"}), 500
+
     if img is None:
+        print("❌ โหลดภาพไม่สำเร็จ (cv2.imdecode คืนค่า None)")
         return jsonify({"error": "โหลดภาพไม่สำเร็จ"}), 400
 
-    img = cv2.resize(img, (200, 200)).flatten().reshape(1, -1)
-    probs = model.predict_proba(img)[0]
-    pred_idx = int(np.argmax(probs))
-    pred = classes[pred_idx]
-    confidence = float(probs[pred_idx])
+    print("✅ โหลดภาพสำเร็จ:", img.shape)
+
+    # ✅ เตรียมภาพเข้าโมเดล
+    try:
+        img = cv2.resize(img, (200, 200)).flatten().reshape(1, -1)
+        probs = model.predict_proba(img)[0]
+        pred_idx = int(np.argmax(probs))
+        pred = classes[pred_idx]
+        confidence = float(probs[pred_idx])
+    except Exception as e:
+        print("❌ ERROR ตอน predict:", e)
+        return jsonify({"error": f"predict error: {str(e)}"}), 500
+
+    print(f"🎯 Prediction: {pred}, confidence={confidence:.4f}")
 
     return jsonify({"ok": True, "prediction": pred, "confidence": confidence})
-
 
 # ---------------- Status --------------------
 @app.route("/status", methods=["GET"])
